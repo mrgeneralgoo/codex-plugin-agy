@@ -32,7 +32,7 @@ RUNNER=".agents/plugins/codex/scripts/codex-runner.mjs"
 | Check Codex CLI & auth status | `node "$RUNNER" setup [--json]` |
 | List tracked CR sessions | `node "$RUNNER" sessions [--all] [--json]` |
 | Close an open CR session early | `node "$RUNNER" close-review [review-id] [--reason "..."]` |
-| Delegate debugging / coding task | Route to `codex-rescue` subagent, or run `node "$RUNNER" task [flags] "<prompt>"` |
+| Delegate debugging / coding task | `node "$RUNNER" task [flags] "<prompt>"` |
 | Check / fetch / cancel background jobs | `node "$RUNNER" status [job-id] [--all]` · `result [job-id]` · `cancel [job-id]` |
 
 ## Task Delegation Rules (`task`)

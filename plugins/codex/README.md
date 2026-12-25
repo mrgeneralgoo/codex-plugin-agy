@@ -9,7 +9,7 @@
 | `/codex-review` | “用 Codex 做个 CR” / “让 Codex review 对比 main” | 三段式交互 CR：初审 → 交叉核验分流 → 同会话复审 |
 | `/codex-recheck` | “让 Codex 复审刚才改的问题” / “把理由发给 Codex 复核” | 续接同一 Codex 会话做**范围锁定复审**（最多 3 轮硬熔断） |
 | `/codex-adversarial` | “让 Codex 对抗式评审这个方案” | 质疑架构假设、竞态、回滚与失败边界，支持接 `recheck` 收敛 |
-| `/codex` | “检查 Codex 配置” / “委派 Codex 查这个 Bug” / “查看后台任务” | 环境检查、任务委派（`codex-rescue`）、后台任务与 CR 会话管理 |
+| `/codex` | “检查 Codex 配置” / “委派 Codex 查这个 Bug” / “查看后台任务” | 环境检查、任务委派（`task`）、后台任务与 CR 会话管理 |
 
 ## 如何防止 CR 无限找问题不收敛（4 道收敛闸门）
 

@@ -21,17 +21,16 @@
    - **显式裁决收敛**：末尾输出 `VERDICT: APPROVED` 时自动标记 `converged` 闭环；
    - **硬轮次熔断（Max Rounds = 3）**：达到“1 次初审 + 2 次复审”上限后由代码层硬拦截（退出码 `2`），汇总剩余分歧交由人工拍板（除非显式传入 `--force`）。
 
-## Antigravity 技能与子代理
+## Antigravity 技能入口
 
-本插件刻意收敛为 **4 个带 `codex` 前缀的防冲突 Skill** + **1 个轻量自包含 Subagent**，避免污染全局 `/` 斜杠菜单并节省 Customization Token 预算：
+本插件刻意收敛为 **4 个带 `codex` 前缀的防冲突 Skill**（不额外挂载自定义 Subagent，避免主会话额外开启子代理消耗 Antigravity 模型配额），既不污染全局 `/` 斜杠菜单，也更节省 Customization Token 预算：
 
-| 入口 | 类型 | 职责 |
-|---|---|---|
-| `/codex-review` | Skill | 核心交互式 CR 闭环（初审 → 交叉核验 → 复审收敛） |
-| `/codex-recheck` | Skill | 快捷复审入口：携带修复/申诉说明续接同一会话做范围锁定复核 |
-| `/codex-adversarial` | Skill | 对抗式设计/架构评审（挑战假设、竞态、回滚与失败边界） |
-| `/codex` | Skill | 环境自检（`setup`）、任务委派（`task`）、后台任务（`status`/`result`/`cancel`）、CR 会话管理（`sessions`/`close-review`） |
-| `codex-rescue` | Subagent | 单次工具调用转发独立调试/编码任务给 Codex CLI |
+| 入口 | 职责 |
+|---|---|
+| `/codex-review` | 核心交互式 CR 闭环（初审 → 交叉核验 → 复审收敛） |
+| `/codex-recheck` | 快捷复审入口：携带修复/申诉说明续接同一会话做范围锁定复核 |
+| `/codex-adversarial` | 对抗式设计/架构评审（挑战假设、竞态、回滚与失败边界） |
+| `/codex` | 环境自检（`setup`）、任务委派（`task`）、后台任务（`status`/`result`/`cancel`）、CR 会话管理（`sessions`/`close-review`） |
 
 ## 安装方式（推荐软链，本地修改即时生效）
 
@@ -99,7 +98,6 @@ plugins/codex/
   plugin.json                          # Antigravity 插件 Manifest（含 3 个快捷提示词）
   README.md                            # 插件详情页说明
   assets/logo.svg                      # 插件图标
-  agents/codex-rescue.md               # 轻量任务委派 Subagent
   skills/
     codex-review/SKILL.md              # /codex-review
     codex-recheck/SKILL.md             # /codex-recheck
