@@ -1,7 +1,10 @@
-// Resolve and invoke the Codex CLI (`codex exec`) for the Antigravity plugin.
+// Resolve and invoke the Codex CLI (`codex -a never exec`) for the Antigravity plugin.
 //
-// Everything here only shells out to the `codex` binary, so the runtime works
-// identically from `agy`, the Antigravity app/IDE, or a plain terminal.
+// Everything here shells out to the local `codex` binary using codex-cli 0.180+
+// conventions (`-a never` before `exec`, `-C`/`-s`/`-m`/`--effort` before
+// `review`/`resume`, and `--json` + `-o <file>` for reliable thread_id capture
+// alongside clean final Markdown output).
+import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,14 +19,12 @@ export function resolveCodexBin() {
   if (override) {
     return override;
   }
-  // Trust PATH first — spawn resolves it on every platform.
   const probe = spawnSync(process.platform === "win32" ? "where" : "which", ["codex"], {
     encoding: "utf8"
   });
   if (probe.status === 0 && probe.stdout.trim()) {
     return "codex";
   }
-  // Fallbacks for common global-npm locations.
   const candidates = [
     path.join(os.homedir(), ".local", "bin", "codex"),
     "/usr/local/bin/codex",
@@ -34,7 +35,7 @@ export function resolveCodexBin() {
       return candidate;
     }
   }
-  return "codex"; // let spawn fail with a clear ENOENT
+  return "codex";
 }
 
 /** @returns {{ available: boolean, version: string|null, detail: string }} */
@@ -66,23 +67,84 @@ export function codexAuthStatus() {
 }
 
 /**
- * Build the argv for a `codex exec` invocation.
+ * Extract the Codex `thread_id` (session ID) from JSONL output or stderr banner.
+ * @param {string} text
+ * @returns {string|null}
+ */
+export function extractThreadIdFromJsonl(text) {
+  if (!text) return null;
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const event = JSON.parse(line);
+      if (typeof event?.thread_id === "string" && event.thread_id.trim()) {
+        return event.thread_id.trim();
+      }
+    } catch {
+      /* ignore non-JSON lines */
+    }
+  }
+  const banner = /^\s*session id:\s*([0-9a-f-]{8,})\s*$/im.exec(String(text));
+  return banner ? banner[1] : null;
+}
+
+/**
+ * Fallback extractor for final `agent_message` text from `--json` JSONL output
+ * when `-o <file>` was not written.
+ * @param {string} text
+ * @returns {string}
+ */
+export function extractAgentMessagesFromJsonl(text) {
+  if (!text) return "";
+  const messages = [];
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const event = JSON.parse(line);
+      if (
+        event?.type === "item.completed" &&
+        event?.item?.type === "agent_message" &&
+        typeof event?.item?.text === "string" &&
+        event.item.text.trim()
+      ) {
+        messages.push(event.item.text);
+      }
+    } catch {
+      /* ignore non-JSON lines */
+    }
+  }
+  return messages.join("\n\n").trim();
+}
+
+/**
+ * Build the argv for a `codex -a never exec` invocation.
  * @param {object} o
- * @param {"exec"|"review"} o.kind          exec = free-form task, review = code review
- * @param {string} o.cwd
- * @param {string|null} [o.prompt]           prompt / custom review instructions
+ * @param {"exec"|"review"|"resume"} o.kind
+ * @param {string} [o.cwd]
+ * @param {string|null} [o.prompt]
  * @param {string|null} [o.model]
- * @param {string|null} [o.effort]           model_reasoning_effort override
+ * @param {string|null} [o.effort]
  * @param {"read-only"|"workspace-write"|"danger-full-access"} [o.sandbox]
- * @param {string|null} [o.outputFile]       capture final message with -o
- * @param {boolean} [o.resumeLast]           exec: resume most recent session
- * @param {string|null} [o.base]             review: base branch
- * @param {boolean} [o.uncommitted]          review: staged+unstaged+untracked
+ * @param {string|null} [o.outputFile]
+ * @param {boolean} [o.json]
+ * @param {string|null} [o.sessionId]
+ * @param {boolean} [o.resumeLast]
+ * @param {string|null} [o.base]
+ * @param {boolean} [o.uncommitted]
  * @param {boolean} [o.skipGitCheck]
  * @returns {string[]}
  */
 export function buildCodexArgs(o) {
-  const args = ["exec"];
+  const effectiveKind =
+    o.kind === "resume" || (o.kind === "exec" && (o.sessionId || o.resumeLast))
+      ? "resume"
+      : o.kind;
+
+  // Top-level `-a never` must precede `exec` so headless runs never inherit
+  // an interactive `approval_policy = "on-request"` from user config.
+  const args = ["-a", "never", "exec"];
 
   // Shared `codex exec` options must precede subcommands (`review` / `resume`),
   // because `codex exec resume` and `codex exec review` reject `-C` / `-s` after
@@ -90,19 +152,22 @@ export function buildCodexArgs(o) {
   if (o.cwd) {
     args.push("-C", o.cwd);
   }
-  args.push("-s", o.kind === "review" ? "read-only" : (o.sandbox ?? "read-only"));
+  args.push("-s", effectiveKind === "review" ? "read-only" : (o.sandbox ?? "read-only"));
   if (o.model) {
     args.push("-m", o.model);
   }
   if (o.effort) {
-    args.push("-c", `model_reasoning_effort=${JSON.stringify(o.effort)}`);
+    args.push("--effort", o.effort);
   }
   if (o.skipGitCheck) {
     args.push("--skip-git-repo-check");
   }
 
-  if (o.kind === "review") {
+  if (effectiveKind === "review") {
     args.push("review");
+    if (o.json) {
+      args.push("--json");
+    }
     if (o.outputFile) {
       args.push("-o", o.outputFile);
     }
@@ -118,8 +183,29 @@ export function buildCodexArgs(o) {
     return args;
   }
 
-  if (o.resumeLast) {
-    args.push("resume", "--last");
+  if (effectiveKind === "resume") {
+    args.push("resume");
+    if (o.json) {
+      args.push("--json");
+    }
+    if (o.outputFile) {
+      args.push("-o", o.outputFile);
+    }
+    if (o.sessionId) {
+      args.push(o.sessionId);
+    } else {
+      args.push("--last");
+    }
+    if (o.prompt && o.prompt.trim()) {
+      if (o.prompt.startsWith("-")) args.push("--");
+      args.push(o.prompt);
+    }
+    return args;
+  }
+
+  // Fresh `codex exec` task
+  if (o.json) {
+    args.push("--json");
   }
   if (o.outputFile) {
     args.push("-o", o.outputFile);
@@ -132,7 +218,7 @@ export function buildCodexArgs(o) {
 }
 
 /**
- * Run codex synchronously, capturing stdout. Used for foreground runs.
+ * Run codex synchronously, capturing raw stdout and stderr.
  * @returns {{ code: number, stdout: string, stderr: string }}
  */
 export function runCodexSync(args, { cwd, timeoutMs } = {}) {
@@ -149,6 +235,53 @@ export function runCodexSync(args, { cwd, timeoutMs } = {}) {
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? (result.error ? String(result.error.message) : "")
   };
+}
+
+/**
+ * Run codex synchronously with `--json` + `-o <tmpFile>` so both the thread
+ * `sessionId` and the clean final Markdown message are captured reliably.
+ * @param {object} argOpts
+ * @param {{ cwd?: string, timeoutMs?: number }} [opts]
+ * @returns {{ code: number, message: string, sessionId: string|null, rawStdout: string, stderr: string }}
+ */
+export function runCodexCaptured(argOpts, { cwd, timeoutMs } = {}) {
+  const tmpOut = path.join(
+    os.tmpdir(),
+    `codex-out-${process.pid}-${crypto.randomBytes(4).toString("hex")}.txt`
+  );
+  const args = buildCodexArgs({ ...argOpts, json: true, outputFile: tmpOut });
+  try {
+    const res = runCodexSync(args, { cwd: cwd ?? argOpts.cwd, timeoutMs });
+    const sessionId =
+      extractThreadIdFromJsonl(res.stdout) ||
+      extractThreadIdFromJsonl(res.stderr) ||
+      argOpts.sessionId ||
+      null;
+
+    let message = "";
+    if (fs.existsSync(tmpOut)) {
+      message = fs.readFileSync(tmpOut, "utf8").trim();
+    }
+    if (!message) {
+      message = extractAgentMessagesFromJsonl(res.stdout);
+    }
+    if (!message && res.code === 0 && res.stdout && !res.stdout.trimStart().startsWith("{")) {
+      message = res.stdout.trim();
+    }
+    return {
+      code: res.code,
+      message,
+      sessionId,
+      rawStdout: res.stdout,
+      stderr: res.stderr
+    };
+  } finally {
+    try {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    } catch {
+      /* ignore cleanup error */
+    }
+  }
 }
 
 /**

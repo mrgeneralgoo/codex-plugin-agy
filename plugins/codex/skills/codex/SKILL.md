@@ -1,16 +1,18 @@
 ---
 name: codex
-description: Delegate coding, debugging, or investigation tasks to OpenAI Codex, or get a Codex code review, from inside Antigravity. Activate this skill whenever the user asks to "use Codex", "ask Codex", "review with Codex", "get a second opinion from Codex", "delegate this to Codex", or otherwise hand work to the OpenAI Codex CLI. The Antigravity agent shells out to the local `codex` CLI via a bundled Node runner.
-disable-slash-command: true
+description: >-
+  General entrypoint for integrating Antigravity with the local OpenAI Codex CLI:
+  check setup, delegate standalone debugging/coding tasks, inspect or cancel background
+  Codex jobs, and list or close CR sessions. Use for /codex or when the user asks
+  "检查 Codex 配置", "委派给 Codex", "ask Codex to fix/investigate X", or checks Codex job/session status.
+  For interactive code reviews and rechecks, prefer codex-review, codex-recheck, or codex-adversarial.
 ---
 
-# Use Codex from Antigravity
+# Codex Bridge (`/codex`)
 
-This skill lets the Antigravity (Gemini) agent hand work to **OpenAI Codex** by
-running a bundled Node runner in the terminal. Everything goes through one
-entrypoint that shells out to `codex exec`.
+Manage local OpenAI Codex CLI setup, standalone task delegation, background jobs, and tracked CR sessions.
 
-**First, resolve the runner path once** ([scripts/codex-runner.mjs](../../scripts/codex-runner.mjs) relative to this `SKILL.md`, or from the standard Antigravity plugin install directories), and reuse it for every call this session:
+## Resolve the Runner
 
 ```bash
 RUNNER=".agents/plugins/codex/scripts/codex-runner.mjs"
@@ -18,66 +20,27 @@ RUNNER=".agents/plugins/codex/scripts/codex-runner.mjs"
 [ -f "$RUNNER" ] || RUNNER="_agents/plugins/codex/scripts/codex-runner.mjs"
 [ -f "$RUNNER" ] || RUNNER="_agent/plugins/codex/scripts/codex-runner.mjs"
 [ -f "$RUNNER" ] || RUNNER="$HOME/.gemini/config/plugins/codex/scripts/codex-runner.mjs"
-node "$RUNNER" <command> [args…]
 ```
 
-## When to use which command
+## Command Routing
 
-| User intent | Command |
+| User Intent | Action / Command |
 |---|---|
-| "Is Codex set up / installed?" | `setup` |
-| "Review my changes with Codex" | `review` |
-| "Challenge this design / adversarial review" | `adversarial-review "<focus>"` |
-| "Delegate this / ask Codex to fix/build X" | `task "<what to do>"` |
-| "How's the background Codex job?" | `status` |
-| "Show me Codex's result" | `result` |
-| "Stop the Codex job" | `cancel` |
+| Interactive CR (initial review) | Follow `codex-review` (`/codex-review`) |
+| Convergent CR re-review / rebuttal | Follow `codex-recheck` (`/codex-recheck`) |
+| Adversarial design review | Follow `codex-adversarial` (`/codex-adversarial`) |
+| Check Codex CLI & auth status | `node "$RUNNER" setup [--json]` |
+| List tracked CR sessions | `node "$RUNNER" sessions [--all] [--json]` |
+| Close an open CR session early | `node "$RUNNER" close-review [review-id] [--reason "..."]` |
+| Delegate debugging / coding task | Route to `codex-rescue` subagent, or run `node "$RUNNER" task [flags] "<prompt>"` |
+| Check / fetch / cancel background jobs | `node "$RUNNER" status [job-id] [--all]` · `result [job-id]` · `cancel [job-id]` |
 
-## How to run each
+## Task Delegation Rules (`task`)
 
-- **Setup check** (always safe to run first):
-  ```bash
-  node "$RUNNER" setup
-  ```
-  If it reports not installed → `npm install -g @openai/codex`. If not
-  authenticated → the user runs `codex login` in a terminal.
-
-- **Code review** (read-only; never edits):
-  ```bash
-  node "$RUNNER" review --base main
-  ```
-  Omit `--base …` to review uncommitted working-tree changes. Add `--background`
-  for large diffs, then poll with `status` and fetch with `result`.
-
-- **Delegate a task**:
-  ```bash
-  node "$RUNNER" task "fix the failing test in tests/auth.test.js"
-  ```
-  Add `--write` only if the user wants Codex to actually edit files
-  (`workspace-write` sandbox); otherwise it stays read-only. Add `--resume-last`
-  to continue Codex's previous session.
-
-  **Foreground vs background — this matters for UX.** Codex is a real agent and a
-  non-trivial task (generating files, a refactor, writing tests, anything with
-  `--write`) legitimately takes 1–3 minutes. A foreground run **blocks the
-  terminal** for that whole time. So:
-  - Quick, read-only questions → run foreground.
-  - Anything with `--write`, or clearly multi-step / long work → add
-    `--background`. The runner returns a **job ID immediately**; then poll
-    `node "$RUNNER" status <id>` and fetch `node "$RUNNER" result <id>`. Do NOT
-    sit blocking on a foreground call for a long task.
-
-  Note: the runner uses `codex exec` (non-interactive) with a `-s` sandbox, so
-  Codex never pauses for an approval prompt and never waits on stdin — a
-  foreground run that seems "stuck" is just Codex still working, not hung.
-
-## Rules
-
-- Return Codex's output to the user **verbatim** — it is Codex's review or
-  answer, not yours. Do not re-do the work yourself or silently "improve" it.
-- Reviews are always read-only. Only pass `--write` on `task` when the user
-  clearly wants edits applied.
-- Run exactly one runner command per request; the runner + Codex do the heavy
-  lifting (git scoping, backgrounding, capturing the final message).
-- If the runner says Codex is missing or unauthenticated, stop and tell the user
-  to run the setup step above.
+- **Default read-only**: Omit `--write` unless the user clearly wants Codex to edit files (`workspace-write` sandbox).
+- **Foreground vs `--background`**:
+  - Quick, bounded read-only questions → foreground.
+  - `--write`, multi-step refactors, or long investigations → add `--background` so the terminal does not block; report the job ID immediately and check later with `status` / `result`.
+- **Session continuity**: Prefer `--session <session-id>` (captured in previous output) over `--resume-last` when continuing a specific Codex thread; pass `--fresh` to force a clean thread.
+- **Model / effort**: Leave `--model` and `--effort` unset unless requested (`--effort low|medium|high|xhigh`).
+- **Setup failure**: If `setup` reports Codex is not installed (`npm install -g @openai/codex`) or not logged in (`codex login`), stop and show the remediation steps.

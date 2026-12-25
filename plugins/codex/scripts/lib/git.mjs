@@ -1,5 +1,4 @@
-// Git scope detection for Codex reviews.
-// Maps the plugin's `--scope` / `--base` flags onto `codex exec review` flags.
+// Git scope detection and delta snapshots for Codex reviews and rechecks.
 import { spawnSync } from "node:child_process";
 
 /**
@@ -24,6 +23,17 @@ export function isGitRepo(cwd) {
 function refExists(ref, cwd) {
   if (!ref || ref.startsWith("-")) return false;
   return git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd).length > 0;
+}
+
+/** @param {string} cwd @returns {string|null} */
+export function currentHead(cwd) {
+  const head = git(["rev-parse", "--short", "HEAD"], cwd);
+  return head || null;
+}
+
+/** @param {string} cwd @returns {string} */
+export function currentBranch(cwd) {
+  return git(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd) || "detached";
 }
 
 /**
@@ -83,4 +93,48 @@ export function describeReviewTarget(cwd, options = {}) {
     base,
     scope: "working-tree"
   };
+}
+
+/**
+ * Summarise repository changes since the previous review round so Codex knows
+ * where to inspect fixes (working tree, new commits, or rationale-only recheck).
+ * @param {string} cwd
+ * @param {string|null} [prevHead]
+ * @returns {string}
+ */
+export function describeChangesSinceRound(cwd, prevHead = null) {
+  if (!isGitRepo(cwd)) {
+    return "Not inside a git repository.";
+  }
+
+  const lines = [];
+  const head = currentHead(cwd);
+  if (prevHead && head && prevHead !== head && refExists(prevHead, cwd)) {
+    const commitStat = git(["diff", "--shortstat", `${prevHead}..HEAD`], cwd);
+    const commits = git(["log", "--oneline", `${prevHead}..HEAD`], cwd);
+    if (commitStat) {
+      lines.push(`New commits since previous round (${prevHead}..${head}): ${commitStat}`);
+    }
+    if (commits) {
+      lines.push(`Commits:\n${commits}`);
+    }
+  }
+
+  const staged = git(["diff", "--shortstat", "--cached"], cwd);
+  const unstaged = git(["diff", "--shortstat"], cwd);
+  const status = git(["status", "--short", "--untracked-files=all"], cwd);
+
+  if (staged) lines.push(`Staged working-tree changes: ${staged}`);
+  if (unstaged) lines.push(`Unstaged working-tree changes: ${unstaged}`);
+  if (status) {
+    const statusLines = status.split(/\r?\n/);
+    const preview = statusLines.slice(0, 30).join("\n");
+    const suffix = statusLines.length > 30 ? `\n... (${statusLines.length - 30} more files)` : "";
+    lines.push(`Working-tree status:\n${preview}${suffix}`);
+  }
+
+  if (lines.length === 0) {
+    return "No uncommitted changes or new commits detected since previous round (rationale/dispute-only recheck).";
+  }
+  return lines.join("\n");
 }

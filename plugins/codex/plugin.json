@@ -1,5 +1,17 @@
 {
   "name": "codex",
-  "version": "0.1.0",
-  "description": "Use OpenAI Codex from inside Google Antigravity. Adds `/codex:*` skills and a `codex-rescue` subagent backed by a bundled Node runner (`codex exec`) for read-only code review, task delegation, and background jobs (status / result / cancel)."
+  "displayName": "Codex Bridge",
+  "version": "0.2.0",
+  "description": "Interactive, convergent code review and task delegation between Antigravity and the local OpenAI Codex CLI.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "mrgeneralgoo",
+    "url": "https://github.com/mrgeneralgoo"
+  },
+  "repository": "https://github.com/mrgeneralgoo/codex-plugin-agy",
+  "suggestedPrompts": [
+    "用 Codex 对当前未提交改动做一次交互式 CR",
+    "用 Codex 对当前分支做对抗式架构设计评审（对比 main）",
+    "让 Codex 复审刚才修复的问题是否已全部收敛"
+  ]
 }
